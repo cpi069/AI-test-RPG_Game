@@ -70,53 +70,49 @@ let dialogueActive = false;
 // --- PHASER FUNCTIONS ---
 
 function preload() {
-    // These load placeholder images from the internet so it works immediately.
-    // To use YOUR art, upload 'player.png', 'monster.png', 'boss.png' to GitHub 
-    // and remove the 'https://labs.phaser.io...' parts below.
     this.load.image('player', 'https://labs.phaser.io/assets/sprites/ghost.png');
     this.load.image('monster', 'https://labs.phaser.io/assets/sprites/slime.png');
     this.load.image('boss', 'https://labs.phaser.io/assets/sprites/dragon.png');
     this.load.image('bg', 'https://labs.phaser.io/assets/skies/dark2.png'); 
-    this.load.image('shop', 'https://labs.phaser.io/assets/sprites/apple.png'); // Shop icon
+    this.load.image('shop', 'https://labs.phaser.io/assets/sprites/apple.png');
 }
 
 function create() {
-    // 1. Setup World
     this.add.tileSprite(400, 300, 1600, 1200, 'bg'); // Background
     this.physics.world.setBounds(0, 0, 1600, 1200);
 
-    // 2. Create Player
     player = this.physics.add.sprite(800, 600, 'player').setScale(2);
     player.setCollideWorldBounds(true);
     
-    // 3. Camera Follow
     this.cameras.main.startFollow(player, true);
     this.cameras.main.setBounds(0, 0, 1600, 1200);
 
-    // 4. Create Smithy (Shop)
     smithy = this.physics.add.staticSprite(900, 500, 'shop');
     this.add.text(900, 450, "SHOP", { fontSize: '16px', fill: '#FFF' }).setOrigin(0.5);
 
-    // 5. Create Monsters
     monsters = this.physics.add.group();
     for(let i=0; i<8; i++) spawnMonster();
 
-    // 6. Collisions
+    // Interaction Overlaps
     this.physics.add.overlap(player, monsters, handleCombat, null, this);
-    this.physics.add.overlap(player, smithy, () => toggleShop(true), null, this);
+    
+    // UPDATED SHOP LOGIC: Only open if not already open
+    this.physics.add.overlap(player, smithy, () => {
+        const menu = document.getElementById('shop-menu');
+        if (menu.style.display !== 'block') {
+            toggleShop(true);
+        }
+    }, null, this);
 
-    // 7. Inputs
     cursors = this.input.keyboard.createCursorKeys();
     this.input.keyboard.on('keydown-SPACE', closeDialogue);
 
-    // 8. Start Story
     showDialogue("Where is everyone? The town is empty... I must fight these monsters to find the truth.");
 }
 
 function update() {
-    if (dialogueActive) return; // Stop moving while reading
+    if (dialogueActive) return;
 
-    // Player Movement
     player.setVelocity(0);
     const speed = 250;
 
@@ -126,12 +122,10 @@ function update() {
     if (cursors.up.isDown) player.setVelocityY(-speed);
     else if (cursors.down.isDown) player.setVelocityY(speed);
 
-    // Update UI numbers
     document.getElementById('hp-val').innerText = stats.hp;
     document.getElementById('coin-val').innerText = stats.coins;
     document.getElementById('kill-val').innerText = stats.kills;
     
-    // Check Boss Spawn
     if (stats.kills >= 10 && !stats.bossSpawned) spawnBoss();
 }
 
@@ -141,21 +135,18 @@ function spawnMonster() {
     let x = Phaser.Math.Between(100, 1500);
     let y = Phaser.Math.Between(100, 1100);
     let m = monsters.create(x, y, 'monster');
-    m.setTint(0xff0000); // Make them red
+    m.setTint(0xff0000); 
 }
 
 function spawnBoss() {
     stats.bossSpawned = true;
-    // Create the boss sprite
     boss = game.scene.scenes[0].physics.add.sprite(player.x + 200, player.y, 'boss').setScale(4).setTint(0x8800ff);
-    
     showDialogue("A HUGE ROAR! The Shadow Guardian appears!");
-
-    // Add collision specifically for boss
+    
     game.scene.scenes[0].physics.add.overlap(player, boss, () => {
         if (stats.swordLv < 2) {
-            showDialogue("My sword is too weak! It bounces off! I need to visit the Shop.");
-            player.x -= 50; // Knockback
+            showDialogue("My sword is too weak! I need to visit the Shop.");
+            player.x -= 100; // Knockback from boss
         } else {
             winGame();
         }
@@ -166,16 +157,14 @@ function handleCombat(player, enemy) {
     if (isFighting) return;
     isFighting = true;
 
-    // Logic
     let damage = Math.max(1, 10 - stats.defense);
     stats.hp -= damage;
     stats.coins += 5;
     stats.kills++;
     
-    enemy.destroy(); // Remove monster
-    spawnMonster(); // Add a new one somewhere else
+    enemy.destroy(); 
+    spawnMonster();
 
-    // Flash red
     player.setTint(0xff0000);
     setTimeout(() => player.clearTint(), 200);
 
@@ -189,7 +178,7 @@ function handleCombat(player, enemy) {
 
 function winGame() {
     game.scene.scenes[0].physics.pause();
-    showDialogue("The Boss falls! A trapdoor opens... The townsfolk were hiding underground! YOU SAVED THEM!");
+    showDialogue("The Boss falls! The townsfolk emerge from the trapdoor. YOU SAVED THEM!");
 }
 
 // --- UI FUNCTIONS ---
@@ -209,12 +198,18 @@ function toggleShop(isOpen) {
     const menu = document.getElementById('shop-menu');
     menu.style.display = isOpen ? 'block' : 'none';
     
-    // Update button states
-    document.getElementById('btn-sword').disabled = stats.coins < 15;
-    document.getElementById('btn-armor').disabled = stats.coins < 20;
+    // THE FIX: When closing, move player away to prevent instant re-opening
+    if (!isOpen && player) {
+        player.y += 50; 
+    }
+
+    // Update buttons if opening
+    if (isOpen) {
+        document.getElementById('btn-sword').disabled = stats.coins < 15;
+        document.getElementById('btn-armor').disabled = stats.coins < 20;
+    }
 }
 
-// Global function for buttons to call
 window.buy = function(type) {
     if (type === 'sword' && stats.coins >= 15) {
         stats.coins -= 15;
@@ -222,7 +217,7 @@ window.buy = function(type) {
         stats.swordLv = 2;
         alert("Sword Upgraded! Now you can hurt the Boss.");
     }
-    if (type === 'armor' && stats.coins >= 20) {
+    else if (type === 'armor' && stats.coins >= 20) {
         stats.coins -= 20;
         stats.defense += 5;
         alert("Armor Upgraded! You take less damage.");
@@ -230,7 +225,7 @@ window.buy = function(type) {
     toggleShop(false);
 }
 
-window.toggleShop = toggleShop; // Make available globally
+window.toggleShop = toggleShop;
 </script>
 
 </body>
