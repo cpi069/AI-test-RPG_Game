@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ghost Town RPG</title>
+    <!-- Load Game Engine and UI Styles -->
+    <script src="https://cdn.jsdelivr.net/npm/phaser@3.60.0/dist/phaser-arcade-physics.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { margin: 0; background: #0f172a; overflow: hidden; font-family: sans-serif; }
+        #game-container { width: 100vw; height: 100vh; display: flex; justify-content: center; align-items: center; }
+        /* UI Layer */
+        #ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
+        .hud-box { position: absolute; top: 20px; left: 20px; background: rgba(0,0,0,0.8); color: white; padding: 15px; border-radius: 8px; border: 2px solid #334155; width: 250px; }
+        .dialogue-box { position: absolute; bottom: 50px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.9); color: white; padding: 20px; border: 2px solid white; border-radius: 8px; width: 60%; display: none; text-align: center; }
+        /* Shop Menu */
+        #shop-menu { pointer-events: auto; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: #1e293b; padding: 20px; border: 4px solid #3b82f6; border-radius: 12px; display: none; text-align: center; color: white; width: 300px; }
+        button { background: #2563eb; color: white; border: none; padding: 10px; margin: 5px 0; width: 100%; cursor: pointer; border-radius: 4px; font-weight: bold; }
+        button:hover { background: #1d4ed8; }
+        button:disabled { background: #64748b; cursor: not-allowed; }
+    </style>
+</head>
+<body>
+
+<div id="game-container"></div>
+
+<!-- UI OVERLAY -->
+<div id="ui-layer">
+    <div class="hud-box">
+        <h2 class="text-blue-400 font-bold mb-2">HERO STATS</h2>
+        <p>❤️ HP: <span id="hp-val">100</span></p>
+        <p>💰 Coins: <span id="coin-val">0</span></p>
+        <p>⚔️ Kills: <span id="kill-val">0</span>/10</p>
+        <p class="text-xs text-gray-400 mt-2">Arrow Keys to Move</p>
+    </div>
+
+    <div id="shop-menu">
+        <h2 class="text-xl font-bold mb-4">BLACKSMITH</h2>
+        <button id="btn-sword" onclick="buy('sword')">Upgrade Sword (15 Coins)</button>
+        <button id="btn-armor" onclick="buy('armor')">Upgrade Armor (20 Coins)</button>
+        <button onclick="toggleShop(false)" style="background: #ef4444;">Close</button>
+    </div>
+
+    <div id="dialogue-box">
+        <p id="dialogue-text" class="text-lg"></p>
+        <p class="text-xs text-gray-400 mt-2">Press SPACE to continue</p>
+    </div>
+</div>
+
+<script>
+// --- GAME CONFIGURATION ---
+const config = {
+    type: Phaser.AUTO,
+    width: 800,
+    height: 600,
+    parent: 'game-container',
+    physics: { default: 'arcade', arcade: { debug: false } },
+    scene: { preload: preload, create: create, update: update }
+};
+
+const game = new Phaser.Game(config);
+
+// --- GLOBAL VARIABLES ---
+let player, cursors, monsters, smithy, boss;
+let stats = { hp: 100, maxHp: 100, coins: 0, kills: 0, attack: 10, defense: 0, swordLv: 1, bossSpawned: false };
+let isFighting = false;
+let dialogueActive = false;
+
+// --- PHASER FUNCTIONS ---
+
+function preload() {
+    // These load placeholder images from the internet so it works immediately.
+    // To use YOUR art, upload 'player.png', 'monster.png', 'boss.png' to GitHub 
+    // and remove the 'https://labs.phaser.io...' parts below.
+    this.load.image('player', 'https://labs.phaser.io/assets/sprites/ghost.png');
+    this.load.image('monster', 'https://labs.phaser.io/assets/sprites/slime.png');
+    this.load.image('boss', 'https://labs.phaser.io/assets/sprites/dragon.png');
+    this.load.image('bg', 'https://labs.phaser.io/assets/skies/dark2.png'); 
+    this.load.image('shop', 'https://labs.phaser.io/assets/sprites/apple.png'); // Shop icon
+}
+
+function create() {
+    // 1. Setup World
+    this.add.tileSprite(400, 300, 1600, 1200, 'bg'); // Background
+    this.physics.world.setBounds(0, 0, 1600, 1200);
+
+    // 2. Create Player
+    player = this.physics.add.sprite(800, 600, 'player').setScale(2);
+    player.setCollideWorldBounds(true);
+    
+    // 3. Camera Follow
+    this.cameras.main.startFollow(player, true);
+    this.cameras.main.setBounds(0, 0, 1600, 1200);
+
+    // 4. Create Smithy (Shop)
+    smithy = this.physics.add.staticSprite(900, 500, 'shop');
+    this.add.text(900, 450, "SHOP", { fontSize: '16px', fill: '#FFF' }).setOrigin(0.5);
+
+    // 5. Create Monsters
+    monsters = this.physics.add.group();
+    for(let i=0; i<8; i++) spawnMonster();
+
+    // 6. Collisions
+    this.physics.add.overlap(player, monsters, handleCombat, null, this);
+    this.physics.add.overlap(player, smithy, () => toggleShop(true), null, this);
+
+    // 7. Inputs
+    cursors = this.input.keyboard.createCursorKeys();
+    this.input.keyboard.on('keydown-SPACE', closeDialogue);
+
+    // 8. Start Story
+    showDialogue("Where is everyone? The town is empty... I must fight these monsters to find the truth.");
+}
+
+function update() {
+    if (dialogueActive) return; // Stop moving while reading
+
+    // Player Movement
+    player.setVelocity(0);
+    const speed = 250;
+
+    if (cursors.left.isDown) player.setVelocityX(-speed);
+    else if (cursors.right.isDown) player.setVelocityX(speed);
+    
+    if (cursors.up.isDown) player.setVelocityY(-speed);
+    else if (cursors.down.isDown) player.setVelocityY(speed);
+
+    // Update UI numbers
+    document.getElementById('hp-val').innerText = stats.hp;
+    document.getElementById('coin-val').innerText = stats.coins;
+    document.getElementById('kill-val').innerText = stats.kills;
+    
+    // Check Boss Spawn
+    if (stats.kills >= 10 && !stats.bossSpawned) spawnBoss();
+}
+
+// --- GAME LOGIC HELPERS ---
+
+function spawnMonster() {
+    let x = Phaser.Math.Between(100, 1500);
+    let y = Phaser.Math.Between(100, 1100);
+    let m = monsters.create(x, y, 'monster');
+    m.setTint(0xff0000); // Make them red
+}
+
+function spawnBoss() {
+    stats.bossSpawned = true;
+    // Create the boss sprite
+    boss = game.scene.scenes[0].physics.add.sprite(player.x + 200, player.y, 'boss').setScale(4).setTint(0x8800ff);
+    
+    showDialogue("A HUGE ROAR! The Shadow Guardian appears!");
+
+    // Add collision specifically for boss
+    game.scene.scenes[0].physics.add.overlap(player, boss, () => {
+        if (stats.swordLv < 2) {
+            showDialogue("My sword is too weak! It bounces off! I need to visit the Shop.");
+            player.x -= 50; // Knockback
+        } else {
+            winGame();
+        }
+    });
+}
+
+function handleCombat(player, enemy) {
+    if (isFighting) return;
+    isFighting = true;
+
+    // Logic
+    let damage = Math.max(1, 10 - stats.defense);
+    stats.hp -= damage;
+    stats.coins += 5;
+    stats.kills++;
+    
+    enemy.destroy(); // Remove monster
+    spawnMonster(); // Add a new one somewhere else
+
+    // Flash red
+    player.setTint(0xff0000);
+    setTimeout(() => player.clearTint(), 200);
+
+    if (stats.hp <= 0) {
+        alert("You died! refreshing...");
+        location.reload();
+    }
+
+    setTimeout(() => { isFighting = false; }, 500);
+}
+
+function winGame() {
+    game.scene.scenes[0].physics.pause();
+    showDialogue("The Boss falls! A trapdoor opens... The townsfolk were hiding underground! YOU SAVED THEM!");
+}
+
+// --- UI FUNCTIONS ---
+
+function showDialogue(text) {
+    dialogueActive = true;
+    document.getElementById('dialogue-box').style.display = 'block';
+    document.getElementById('dialogue-text').innerText = text;
+}
+
+function closeDialogue() {
+    dialogueActive = false;
+    document.getElementById('dialogue-box').style.display = 'none';
+}
+
+function toggleShop(isOpen) {
+    const menu = document.getElementById('shop-menu');
+    menu.style.display = isOpen ? 'block' : 'none';
+    
+    // Update button states
+    document.getElementById('btn-sword').disabled = stats.coins < 15;
+    document.getElementById('btn-armor').disabled = stats.coins < 20;
+}
+
+// Global function for buttons to call
+window.buy = function(type) {
+    if (type === 'sword' && stats.coins >= 15) {
+        stats.coins -= 15;
+        stats.attack += 20;
+        stats.swordLv = 2;
+        alert("Sword Upgraded! Now you can hurt the Boss.");
+    }
+    if (type === 'armor' && stats.coins >= 20) {
+        stats.coins -= 20;
+        stats.defense += 5;
+        alert("Armor Upgraded! You take less damage.");
+    }
+    toggleShop(false);
+}
+
+window.toggleShop = toggleShop; // Make available globally
+</script>
+
+</body>
+</html>
